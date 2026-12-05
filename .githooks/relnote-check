@@ -1,0 +1,38 @@
+#!/bin/sh
+# relnote-check v2. Written by `relnote hook`; change the template in
+# code/relnote/templates, not this copy.
+#
+# Before a push: when the commits being pushed change something a user would
+# notice, and none of them adds to CHANGELOG.md, this says so. It lets the push
+# go unless RELNOTE_REQUIRED=1. A commit that needs no note carries the
+# trailer "Release-Note: none". Skip once with: RELNOTE_SKIP=1 git push
+[ "${RELNOTE_SKIP:-0}" = 1 ] && exit 0
+changelog='CHANGELOG.md'
+quiet='^(\.claude/|\.gitattributes$|\.githooks/|\.github/|\.gitignore$|\.punchlist/|\.serena/|AGENTS\.md$|CHANGELOG\.md$|CLAUDE\.md$|CONTRIBUTING\.md$|ci/|tasks/|tests/)'
+up=""
+for ref in '@{upstream}' origin/HEAD origin/main origin/master; do
+  up=$(git rev-parse -q --verify "$ref" 2>/dev/null) && [ -n "$up" ] && break
+  up=""
+done
+if [ -z "$up" ]; then
+  echo "relnote: nothing on origin to compare with yet, so this push was not checked for a release note." >&2
+  exit 0
+fi
+git diff --name-only "$up"...HEAD -- "$changelog" 2>/dev/null | grep -q . && exit 0
+found=""
+# the newest 200 commits are enough to tell, and keep a very large push quick
+for c in $(git rev-list --no-merges --max-count=200 "$up"..HEAD 2>/dev/null); do
+  git log -1 --format='%(trailers:key=Release-Note,valueonly)' "$c" | grep -qiE '^none\.?[[:space:]]*$' && continue
+  git -c core.quotePath=false diff-tree --no-commit-id --name-only --no-renames -r --root "$c" \
+    | grep -vE "$quiet" | grep -q . || continue
+  found="$found$(git log -1 --format='  %h %s' "$c")
+"
+done
+[ -n "$found" ] || exit 0
+{
+  echo "relnote: these commits change something a user may notice, and $changelog has no new entry:"
+  printf '%s' "$found"
+  echo "relnote: add a note under the unreleased heading, or mark a commit 'Release-Note: none'."
+} >&2
+[ "${RELNOTE_REQUIRED:-0}" = 1 ] && exit 1
+exit 0
