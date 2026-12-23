@@ -13,6 +13,7 @@ from . import EXTRACTOR_VERSION
 from . import units
 from .bundle import content_hash
 from .classify import is_link_led as _link_led
+from .classify import _is_data_table, _row_cells
 
 _CHROME_LANDMARKS = ("nav", "aside", "footer")
 _REGION_TITLES = {"nav": "⋯ menu", "aside": "⋯ sidebar", "footer": "⋯ footer"}
@@ -73,28 +74,6 @@ def _block_md(b: dict, level_map: dict, shape: str) -> str:
 def _tight(kind: str) -> bool:
     """List items pack without blank lines; everything else gets a blank."""
     return kind in ("li",) or kind == "row"
-
-
-def _row_cells(b: dict):
-    """Positional per-cell markdown, present only in bundles captured since
-    the walker learned tables (2.0.0a6). Older bundles fall through to the
-    joined-md row path unchanged."""
-    cells = b.get("cells")
-    return cells if isinstance(cells, list) and cells else None
-
-
-def _is_data_table(rows: list) -> bool:
-    """Data table vs layout scaffolding: a real table announces itself with
-    a header row, or repeats a regular >=2-column grid. Layout tables (HN
-    story rows, spacer rows) have irregular cell counts and no headers."""
-    if len(rows) < 2:
-        return False
-    counts = [len(_row_cells(b)) for b in rows]
-    if max(counts) < 2:
-        return False
-    if rows[0].get("header"):
-        return True
-    return len(set(counts)) == 1
 
 
 def _table_md(rows: list) -> str:

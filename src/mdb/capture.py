@@ -33,6 +33,83 @@ DESKTOP_UA = (
 )
 _PRIVACY_HEADERS = {"DNT": "1", "Sec-GPC": "1"}
 
+# Self-heal: a `playwright` upgrade (uv sync, brew, pip) changes the browser
+# revision it expects; the old Chromium stays on disk, the new one is absent,
+# and every launch dies with "Executable doesn't exist at .../chromium-NNNN/...".
+# Sensor: that exact launch failure. Bounded action: reinstall Chromium for THIS
+# interpreter, once per process, under a cross-process lock, then retry the
+# launch. Telemetry goes to stderr and to heal.jsonl in the mdbrowse data dir.
+_MISSING_BROWSER_MARKER = "Executable doesn't exist"
+
+
+def browser_missing(exc: BaseException) -> bool:
+    """True when a Playwright launch failed because its browser build is absent."""
+    return _MISSING_BROWSER_MARKER in str(exc)
+
+
+# Self-heal #2: a warm engine outlives its browser. The capture watchdog
+# kills EVERY chromium descended from this process (sibling engines for the
+# other identities included), and browsers also die on their own (crash, OOM,
+# sleep). The engine still holds the dead context, so every later fetch on
+# that identity fails instantly with "Target page, context or browser has
+# been closed" until the process restarts. Sensor: that error (or a browser
+# that reports disconnected). Bounded action: relaunch once, retry new_page.
+_CLOSED_MARKER = "has been closed"
+
+
+def browser_closed(exc: BaseException) -> bool:
+    """True when Playwright refused because the browser/context is gone."""
+    return (type(exc).__name__ == "TargetClosedError"
+            or _CLOSED_MARKER in str(exc))
+
+
+def heal_browsers(reason: str = "", timeout: float = 900.0) -> bool:
+    """Reinstall Playwright's Chromium for the running interpreter.
+
+    Returns True when the install exited 0. Serialised across processes with
+    a file lock so a CLI fetch and the MCP daemon can't run two installs.
+    """
+    import json
+    import subprocess
+    from .paths import data_path
+
+    lock_path = data_path("heal.lock")
+    log_path = data_path("heal.jsonl")
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    from . import browsers
+    where = browsers.configure()     # install into the dir mdb launches from
+    # --no-shell: mdb runs full Chromium with --headless=new, never the
+    # separate headless-shell build (~190 MB saved).
+    cmd = [sys.executable, "-m", "playwright", "install", "--no-shell", "chromium"]
+    print(f"mdb: installing Chromium into {where['path']} ({where['source']}); "
+          f"why: {reason or 'launch failed'}", file=sys.stderr)
+    t0 = time.time()
+    with open(lock_path, "w") as lk:
+        try:
+            import fcntl
+            fcntl.flock(lk, fcntl.LOCK_EX)
+        except ImportError:          # Windows: best effort, no lock
+            pass
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            ok, rc, tail = r.returncode == 0, r.returncode, (r.stderr or r.stdout or "")[-2000:]
+        except Exception as e:       # timeout, missing module, etc.
+            ok, rc, tail = False, -1, f"{type(e).__name__}: {e}"
+    dt = time.time() - t0
+    rec = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+           "event": "heal.browsers", "ok": ok, "rc": rc, "seconds": round(dt, 1),
+           "python": sys.executable, "browsers_path": where["path"],
+           "browsers_source": where["source"], "reason": reason[:300]}
+    try:
+        with open(log_path, "a") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError:
+        pass
+    print(f"mdb: heal {'ok' if ok else 'FAILED'} in {dt:.0f}s", file=sys.stderr)
+    if not ok and tail:
+        print(tail, file=sys.stderr)
+    return ok
+
 # A valid 1x1 transparent GIF keeps image loads successful without fetching
 # their payloads. Aborting them is observably different from a browser:
 # site onerror handlers (CNN's imageLoadError, for example) rewrite authored
@@ -344,6 +421,67 @@ def _tcp_preflight(host: str, port: int, timeout: float = 2.0) -> bool:
     return False
 
 
+def _tls_preflight(host: str, port: int, timeout: float = 3.0) -> bool:
+    """Does the host complete (or at least answer) a TLS handshake? The
+    second half of "is anyone home": wallstreetjournal.com moved from
+    dropping every SYN to ACCEPTING the connection and then saying nothing
+    until a reset ~20 s later. Chrome retries that reset, so goto burns its
+    whole budget and lands on Chrome's own error page. Any TLS answer, even
+    a failing one (bad cert, protocol alert), counts as alive: the browser
+    can then fail with the real reason.
+
+    False means "silent to THIS TLS stack", never "dead": edges that
+    fingerprint the ClientHello (JA3/JA4) or throttle a network (bbc's
+    Fastly edge stalled Python and curl from a ProtonVPN exit on
+    2026-11-26 while nytimes, also Fastly, answered in 0.3 s) look the
+    same from here. So the result is only a hint: the browser still
+    navigates, under _TLS_SILENT_COMMIT_S (see Engine._goto). Real TLS
+    answers in well under a second, so 3 s costs nothing when healthy.
+    Certificates are not verified here; that stays the browser's job."""
+    import socket
+    import ssl
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host):
+                return True
+    except ssl.SSLError:        # an answer, just not a happy one: alive
+        return True
+    except OSError:             # timeout, reset, refused: nobody home
+        return False
+
+
+_CHROME_ERROR_CODE = re.compile(r"\bERR_[A-Z0-9_]+\b")
+
+# How long the browser gets to COMMIT (response headers) on a host that was
+# silent to our TLS probe. Chrome commits a healthy page in under a second;
+# a throttled edge that eventually answers took ~9.5 s on 2026-11-26.
+_TLS_SILENT_COMMIT_S = 10.0
+
+
+class Unreachable(RuntimeError):
+    """A classified, final reachability failure: no www/alt retry, no salvage."""
+
+
+def chrome_error(doc: dict, requested_url: str):
+    """The message to raise when the capture landed on Chrome's own error
+    page (chrome-error://) instead of the site, else None. That page is
+    the browser describing a failure, never content to render."""
+    if not str(doc.get("url") or "").startswith("chrome-error://"):
+        return None
+    text = " ".join(b.get("md", "") for b in doc.get("blocks") or [])
+    code = _CHROME_ERROR_CODE.search(text)
+    lines = [b.get("md", "").strip() for b in doc.get("blocks") or []
+             if b.get("md", "").strip()]
+    why = " ".join(lines[:2])[:160] or "no detail"
+    host = urlparse(requested_url).hostname or requested_url
+    return (f"'{host}' could not be loaded: the browser showed its own "
+            f"error page ({code.group(0) if code else 'no error code'}: {why}). "
+            f"Diagnose: mdb doctor {host}")
+
+
 # A bot-verification interstitial (Cloudflare "Just a moment…",
 # challenge iframes) — detected by the signatures these services leave:
 # their challenge script/host, the running-challenge container, or the
@@ -378,7 +516,11 @@ def _settle(page, budget_ms: int, wait_selector: str = None) -> None:
     4. DOM-text-stability poll — done once innerText stops growing.
     """
     deadline = time.monotonic() + budget_ms / 1000.0
-    left_ms = lambda: max(0, int((deadline - time.monotonic()) * 1000))
+    # Floor at 1, never 0: Playwright reads timeout=0 as "no timeout", so a
+    # spent budget turned the waits below into waits-forever. On a page the
+    # watchdog had already killed, that pending wait never resolved and the
+    # capture hung for good (wsj-apex after a slow goto, 2026-11-25).
+    left_ms = lambda: max(1, int((deadline - time.monotonic()) * 1000))
     text_len = lambda: page.evaluate(
         "document.body ? document.body.innerText.length : 0")
 
@@ -525,8 +667,12 @@ class Engine:
         self._shared_pw = pw
         self._owns_pw = False
         self._pw = self._browser = self._context = None
+        self._healed = False        # one heal attempt per process, then fail loud
         self._dns_verdicts = {}     # host -> ok|hang|fail, per session
         self._tcp_verdicts = {}     # (host, port) -> bool, per session
+        self._reach_fail = {}       # host -> "tcp" when nothing accepts
+        self._tls_silent = set()    # hosts silent to OUR TLS probe: a hint,
+                                    # never a verdict (see _tls_preflight)
         self._resolver_rules = {}   # host -> ip, for --host-resolver-rules
         self._no_http2 = False      # sticky after an ERR_HTTP2_PROTOCOL_ERROR
         self._image_requests_stubbed = 0
@@ -558,6 +704,16 @@ class Engine:
             verdict = self._dns_verdicts[host] = _dns_preflight(host)
         if verdict == "ok":
             if self._tcp_ok(url, host):
+                if host in self._tls_silent:
+                    # Silent to our TLS probe. A www sibling that answers
+                    # cleanly is the better bet (the dead-apex case);
+                    # otherwise the browser decides, under a commit cap.
+                    alt = _www_variant(url)
+                    alt_host = urlparse(alt).hostname if alt else ""
+                    if (alt_host and _dns_preflight(alt_host) == "ok"
+                            and self._tcp_ok(alt, alt_host)
+                            and alt_host not in self._tls_silent):
+                        return alt
                 return url
             # Resolves, but nothing listens (wallstreetjournal.com DROPs
             # every SYN). A www sibling may be the live host; otherwise
@@ -607,7 +763,11 @@ class Engine:
         key = (host, port)
         v = self._tcp_verdicts.get(key)
         if v is None:
-            v = self._tcp_verdicts[key] = _tcp_preflight(host, port)
+            v = _tcp_preflight(host, port)
+            self._reach_fail[host] = None if v else "tcp"
+            if v and p.scheme == "https" and not _tls_preflight(host, port):
+                self._tls_silent.add(host)
+            self._tcp_verdicts[key] = v
         return v
 
     def _dns_bypass(self, host: str) -> bool:
@@ -653,10 +813,92 @@ class Engine:
                 setattr(self, attr, None)
         self._ensure()
 
+    def _launch(self, **kw):
+        """chromium.launch that heals a missing browser build once, then retries."""
+        from . import browsers
+        exe = browsers.executable()
+        if exe:
+            kw["executable_path"] = exe
+        try:
+            return self._pw.chromium.launch(**kw)
+        except Exception as e:
+            if exe and browser_missing(e):
+                # A browser the user chose is a config error, not ours to heal.
+                raise RuntimeError(
+                    f"{browsers.ENV_CHROMIUM} points at a browser that does not "
+                    f"exist: {exe}\nFix or unset {browsers.ENV_CHROMIUM} to use "
+                    f"mdb's own Chromium.") from e
+            if self._healed or not browser_missing(e):
+                raise
+            self._healed = True
+            first_line = str(e).strip().splitlines()[0] if str(e).strip() else ""
+            if not heal_browsers(reason=first_line):
+                # Playwright's own advice ("run `playwright install`") points at
+                # whichever playwright is first on PATH — usually NOT the one in
+                # mdb's venv, so following it downloads the wrong revision.
+                raise RuntimeError(
+                    f"{first_line}\n\nmdb tried to install its browser and failed "
+                    f"(details: mdb data dir heal.jsonl). Install it for mdb's own "
+                    f"Playwright with:\n\n    {browsers.install_command(sys.executable)}"
+                    f"\n\n(a bare `playwright install` may be a different Playwright "
+                    f"version, installing into a different directory)") from e
+            return self._pw.chromium.launch(**kw)
+
+    def _new_page(self):
+        """context.new_page that survives a dead browser: relaunch once, retry."""
+        self._ensure()
+        try:
+            dead = self._browser is not None and not self._browser.is_connected()
+        except Exception:
+            dead = True
+        if dead:
+            print("mdb: warm browser is gone (disconnected); relaunching",
+                  file=sys.stderr)
+            self._relaunch()
+        try:
+            return self._context.new_page()
+        except Exception as e:
+            if not browser_closed(e):
+                raise
+            print(f"mdb: warm browser is gone ({str(e).splitlines()[0]}); "
+                  f"relaunching", file=sys.stderr)
+            self._relaunch()
+            return self._context.new_page()
+
+    def _goto(self, page, url: str, budget_ms: int) -> None:
+        """page.goto(domcontentloaded), except on a host that was silent to
+        our TLS probe: there the browser first gets _TLS_SILENT_COMMIT_S to
+        commit. A throttled-but-alive edge commits and the load continues on
+        the remaining budget; a dead-but-resolving host never commits, and
+        fails classified in seconds instead of burning the whole budget."""
+        host = urlparse(url).hostname or ""
+        if host not in self._tls_silent:
+            page.goto(url, wait_until="domcontentloaded", timeout=budget_ms)
+            return
+        cap_ms = int(min(budget_ms, _TLS_SILENT_COMMIT_S * 1000))
+        t0 = time.monotonic()
+        try:
+            page.goto(url, wait_until="commit", timeout=cap_ms)
+        except Exception as e:
+            code = _CHROME_ERROR_CODE.search(str(e))
+            seen = (f"the browser got {code.group(0)}" if code else
+                    f"the browser got no response in {cap_ms // 1000}s")
+            raise Unreachable(
+                f"'{host}' accepts connections but never answers TLS: "
+                f"mdb's probe heard nothing back and {seen}. Either a "
+                "dead-but-resolving host (the live site may be on another "
+                "domain; try a web search for the site name), or an edge "
+                "throttling this network, e.g. a VPN exit (retry off the "
+                f"VPN). Diagnose: mdb doctor {host}") from e
+        left = budget_ms - int((time.monotonic() - t0) * 1000)
+        page.wait_for_load_state("domcontentloaded", timeout=max(1, left))
+
     def _ensure(self) -> None:
         if self._context is not None:
             return
         from playwright.sync_api import sync_playwright
+        from . import browsers
+        browsers.configure()        # before the driver starts: it reads the path once
         if self._pw is None:
             if self._shared_pw is not None:
                 self._pw = self._shared_pw
@@ -693,7 +935,7 @@ class Engine:
                     headless=False, channel="chrome", args=args,
                     ignore_default_args=["--enable-automation"])
             except Exception:
-                self._browser = self._pw.chromium.launch(
+                self._browser = self._launch(
                     headless=False, args=args,
                     ignore_default_args=["--enable-automation"])
             ctx_opts = {
@@ -709,7 +951,7 @@ class Engine:
             # (real plugins, window.chrome, pdfViewer) that old headless lacks. One coherent
             # desktop identity for every non-headed fetch; Safari cookies still ride (name/value
             # pairs don't check UA). _CHROME_UA / _STEALTH_DESKTOP carry the platform match.
-            self._browser = self._pw.chromium.launch(
+            self._browser = self._launch(
                 headless=False, args=args + ["--headless=new"],
                 ignore_default_args=["--enable-automation"])
             hdrs = {"Accept-Language": "en-US,en;q=0.9"}
@@ -763,7 +1005,7 @@ class Engine:
         self._ensure()
         url = self._resolve_target(url)
         self._image_requests_stubbed = 0
-        page = self._context.new_page()
+        page = self._new_page()
         budget_ms = int(self._timeout * 1000)
         wd_budget = self._timeout + 15          # page budget + settle slack
         wd_fired = threading.Event()
@@ -785,7 +1027,9 @@ class Engine:
                 return "Timeout" in type(exc).__name__ or "Timeout" in str(exc)
             salvaged = False
             try:
-                page.goto(url, wait_until="domcontentloaded", timeout=budget_ms)
+                self._goto(page, url, budget_ms)
+            except Unreachable:
+                raise
             except Exception as e:
                 # Chromium's HTTP/2 parser is stricter than curl's; some
                 # CDNs (adobe.com's) send frames it rejects with
@@ -797,7 +1041,7 @@ class Engine:
                     self._no_http2 = True
                     page.close()
                     self._relaunch()
-                    page = self._context.new_page()
+                    page = self._new_page()
                     try:
                         page.goto(url, wait_until="domcontentloaded",
                                   timeout=budget_ms)
@@ -834,6 +1078,9 @@ class Engine:
             from .policy import kill_selectors
             doc = page.evaluate(_walker_source(),
                                 kill_selectors(urlparse(page.url).hostname))
+            _err = chrome_error(doc, url)
+            if _err:
+                raise RuntimeError(_err)
             from .x import compact_engagement_rows
             x_engagement_rows = compact_engagement_rows(
                 doc, doc.get("url") or page.url)
@@ -890,10 +1137,10 @@ class Engine:
         self._ensure()
         url = self._resolve_target(url)
         self._image_requests_stubbed = 0
-        page = self._context.new_page()
+        page = self._new_page()
         budget_ms = int(self._timeout * 1000)
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=budget_ms)
+            self._goto(page, url, budget_ms)
             _settle(page, min(budget_ms, 4000), None)
             return page.evaluate(_FORMS_JS)
         finally:
@@ -998,11 +1245,11 @@ class Engine:
         self._ensure()
         url = self._resolve_target(url)
         self._image_requests_stubbed = 0
-        page = self._context.new_page()
+        page = self._new_page()
         budget_ms = int(self._timeout * 1000)
         t0 = time.monotonic()
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=budget_ms)
+            self._goto(page, url, budget_ms)
             _settle(page, min(budget_ms, 4000), None)
             filled = self._fill_fields(page, fields or {})
             if not filled:
@@ -1014,6 +1261,9 @@ class Engine:
             from .policy import kill_selectors
             doc = page.evaluate(_walker_source(),
                                 kill_selectors(urlparse(page.url).hostname))
+            _err = chrome_error(doc, url)
+            if _err:
+                raise RuntimeError(_err)
             return {
                 "meta": {
                     "requested_url": url,
@@ -1046,7 +1296,7 @@ class Engine:
         Navigations have resource_type 'document', so the context's
         image-blocking route does not apply here."""
         self._ensure()
-        page = self._context.new_page()
+        page = self._new_page()
         try:
             resp = page.goto(url, wait_until="commit",
                              timeout=int(timeout * 1000))
@@ -1104,6 +1354,8 @@ class EngineWorker:
         # a client mixes postures (default cookied + --private), which is
         # exactly how the daemon is used in the wild.
         from playwright.sync_api import sync_playwright
+        from . import browsers
+        browsers.configure()        # before the driver starts: it reads the path once
         pw = sync_playwright().start()
         engines = {}
 

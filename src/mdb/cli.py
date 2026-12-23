@@ -72,6 +72,18 @@ def _should_retry_headed(manifest) -> bool:
             and manifest.signals.get("wall_reason") == "access_denied")
 
 
+def install_browser() -> int:
+    """Install the Chromium build mdb's pinned Playwright expects."""
+    from . import browsers
+    from .capture import heal_browsers
+    st = browsers.configure()
+    if st["executable"]:
+        print(f"mdb: {browsers.ENV_CHROMIUM} is set; mdb uses {st['executable']} "
+              f"and installs nothing", file=sys.stderr)
+        return 0
+    return 0 if heal_browsers(reason="requested: mdb --install-browser") else 1
+
+
 def selftest(update: bool = False) -> int:
     bundles = sorted(glob.glob(os.path.join(FIXTURE_DIR, "*.bundle.json")))
     if not bundles:
@@ -258,6 +270,10 @@ def main() -> None:
                     help="re-emit all fixtures offline, diff against goldens")
     ap.add_argument("--update-goldens", action="store_true",
                     help="with --selftest: rewrite goldens from current output")
+    ap.add_argument("--install-browser", action="store_true",
+                    help="install mdb's own Chromium (also happens automatically "
+                         "on first fetch); MDB_BROWSERS_PATH or MDB_CHROMIUM "
+                         "point mdb at a different browser")
     ap.add_argument("--width", type=int, default=0)
     ap.add_argument("--no-pager", action="store_true")
     ap.add_argument("--version", action="version",
@@ -273,6 +289,9 @@ def main() -> None:
 
     if args.selftest:
         sys.exit(selftest(update=args.update_goldens))
+
+    if args.install_browser:
+        sys.exit(install_browser())
 
     interactive = sys.stdout.isatty() and sys.stdin.isatty()
 

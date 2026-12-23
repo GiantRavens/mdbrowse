@@ -22,7 +22,7 @@ ROOT_OPTIONS = (
     "--announce", "--private", "--anonymous", "--wait", "--headed",
     "--fallback-headed", "--backend", "--allow-external-fallback", "--raw",
     "--dump", "--save", "--save-to", "--archive", "--fixture", "--selftest",
-    "--update-goldens",
+    "--update-goldens", "--install-browser",
     "--width", "--no-pager", "--version",
 )
 

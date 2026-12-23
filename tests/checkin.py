@@ -49,7 +49,7 @@ SITES = [
          title_re=r"Apple", min_links=15, min_chars=400),
     dict(name="quantum", url="https://www.quantum.com",
          why="www-retry + the split-DNS afternoon (mdb doctor's origin)",
-         title_re=r"(?i)quantum", min_chars=400, env_dns_warn=True),
+         title_re=r"(?i)quantum|intelligent data management", min_chars=400, env_dns_warn=True),
     dict(name="wiki", url="https://en.wikipedia.org/wiki/Hacker_News",
          why="article shape + mobile-Wikipedia section expand: under the "
              "iPhone UA sections lazy-collapse to a ~1150-char stub, so a "
@@ -71,9 +71,13 @@ SITES = [
          why="the search pipeline agents ride via search_web",
          min_links=5, min_chars=500),
     dict(name="wsj-apex", url="https://wallstreetjournal.com",
-         why="dead-but-resolving apex: DNS answers, every SYN dropped "
-             "(the live site is wsj.com) — must fail fast and classified",
-         expect_error="accepts no connections"),
+         why="dead-but-resolving apex (the live site is wsj.com): DNS "
+             "answers, then either every SYN is dropped (through 2026-11) "
+             "or the connection opens and TLS never answers (since "
+             "2026-11-25) — must fail fast and classified, either way. "
+             "Worst case ~16s: apex + www TLS probes (3s each) + the 10s "
+             "browser commit cap",
+         expect_error="dead-but-resolving host", max_error_s=20),
     dict(name="wsj", url="https://www.wsj.com",
          why="DataDome vantage check: EITHER a classified wall (with the "
              "why, never a silent one-line ghost) OR, when DataDome waves "
@@ -453,7 +457,7 @@ def live_sweep(pick: list) -> bool:
                 dt = time.time() - t0
                 want = site.get("expect_error")
                 if want:
-                    if want in str(e) and dt < 10:
+                    if want in str(e) and dt < site.get("max_error_s", 10):
                         print(f"  {site['name']:9} ok   classified failure "
                               f"in {dt:.1f}s (not a 30s hang)")
                     else:
@@ -612,7 +616,10 @@ def _live_sweep_guarded(pick: list) -> bool:
     import subprocess
     sys.stdout.flush()   # parent is block-buffered under pipes; the child
     # inherits the fd and would otherwise print phase 1 before phase 0
-    cmd = [sys.executable, os.path.abspath(__file__), "--live-only", *pick]
+    # --sweep-child: phase 1 ONLY. The child used to run as --live-only,
+    # which also ran phase 2 and printed its own gate verdict, so every
+    # commit paid for the form sweep twice and printed two FAIL/PASS lines.
+    cmd = [sys.executable, os.path.abspath(__file__), "--sweep-child", *pick]
     proc = subprocess.Popen(cmd, start_new_session=True,
                             cwd=os.path.dirname(os.path.dirname(
                                 os.path.abspath(__file__))))
@@ -654,6 +661,8 @@ def main() -> int:
     offline_only = "--offline-only" in args
     live_only = "--live-only" in args
     pick = [a for a in args if not a.startswith("--")]
+    if "--sweep-child" in args:            # spawned by _live_sweep_guarded
+        return 0 if live_sweep(pick) else 1
 
     t0 = time.time()
     ok = True
@@ -665,8 +674,6 @@ def main() -> int:
         elif not _network_up():
             print("\nphase 1 — SKIPPED: network unavailable; gating on "
                   "fixtures alone. Run the live sweep when back online.")
-        elif live_only:
-            ok = live_sweep(pick) and ok      # we ARE the guarded child
         else:
             ok = _live_sweep_guarded(pick) and ok
         # phase 2 — form sweep: known search forms must render a Tab-reachable FORM in the

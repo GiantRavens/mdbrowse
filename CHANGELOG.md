@@ -4,6 +4,80 @@ All notable changes to mdbrowse. Newest first.
 
 ## Unreleased
 
+### mdb keeps its own browser
+
+Playwright is now pinned (`playwright==1.61.0`), and mdb keeps the Chromium
+build that version expects in its own data folder
+(`~/Library/Application Support/mdbrowse/browsers` on macOS) instead of the
+`ms-playwright` cache that every Playwright on the machine shares. Another
+tool's `playwright install`, or a cache cleanup, can no longer leave mdb
+with "Executable doesn't exist". mdb installs the browser on first fetch,
+reinstalls it once if it goes missing (logged to `heal.jsonl`), and skips
+the unused headless-shell build (about 190 MB smaller). `mdb
+--install-browser` installs it ahead of time. To use a different browser,
+set `MDB_CHROMIUM` (an executable, never repaired by mdb) or
+`MDB_BROWSERS_PATH` (a browsers folder); an existing
+`PLAYWRIGHT_BROWSERS_PATH` is honoured. If an install fails, the error
+names the exact command for mdb's own Python instead of Playwright's bare
+`playwright install`, which can target a different Playwright.
+
+### A spent settle budget no longer waits forever
+
+Playwright reads `timeout=0` as "no timeout". When a slow page load used up
+the settle budget, the settle step's waits got exactly that, and on a page
+the capture watchdog had already killed, the wait never returned: the
+capture hung until the checkin gate's 240 s guard killed the whole sweep
+(reproduced on wallstreetjournal.com, which now accepts connections and
+resets them ~20 s later). The remaining budget is now floored at 1 ms, so a
+spent budget gives up at once.
+
+### Hosts that accept a connection and then go silent fail fast
+
+wallstreetjournal.com changed from dropping every connection to accepting
+it and resetting ~20 s later. Chrome retries the reset, so the page load
+used its whole budget and mdb then rendered Chrome's own "This site can't
+be reached" page as if it were the site. The HTTPS reachability check now
+includes a 3 s TLS handshake probe (once per host per session; any TLS
+answer, even a failing one, counts as alive).
+
+Silence to that probe is a hint, not a verdict: CDN edges that fingerprint
+or throttle non-browser TLS look the same from Python (bbc's edge stalled
+it from a VPN exit while Chrome still got through). A silent host switches
+to a clean www sibling if it has one; otherwise the browser gets 10 s to
+commit the navigation. A live but throttled edge loads; a dead one fails
+classified in about 16 s instead of 30+. As a backstop, a capture that
+lands on a `chrome-error://` page raises with Chrome's error code instead
+of being rendered.
+
+### The commit gate runs the form sweep once
+
+The guarded live sweep re-ran `tests/checkin.py` as a `--live-only` child,
+which also ran phase 2 and printed its own verdict, so every commit paid
+for the form sweep twice. The child now runs phase 1 only.
+
+### Data tables are not feeds
+
+A table with a header row or a regular grid is now excluded from the
+link-led feed signal. IANA's redesigned registries put a reference link in
+every row, which made each row read as a feed item and the registry as a
+feed, so it rendered as a list instead of a table. Layout tables (HN) are
+unaffected.
+
+### Reddit listings keep their search box when read browser-free
+
+Logged-in subreddit and front-page listings come through reddit's `.json`
+endpoint, which carries no `<form>`, so the reader had no search box there.
+These listings now include one (scoped to the subreddit on `/r/<sub>`).
+Reddit refuses search over `.json` even with a session (403), so searches
+go straight to the old.reddit HTML path instead of paying for a refused
+fetch.
+
+### A warm browser that dies is relaunched
+
+A browser that crashed or was killed no longer leaves every later fetch on
+that identity failing with "Target page, context or browser has been
+closed"; mdb relaunches it once and retries.
+
 ## 2026-07-24 — 2.1.0: authenticated backends, completions, and research saves
 
 ### Homebrew Core-ready dependency packaging

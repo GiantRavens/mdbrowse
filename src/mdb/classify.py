@@ -45,6 +45,41 @@ def is_link_led(b: dict) -> bool:
     return vis > 0 and link_len / vis >= 0.6
 
 
+def _row_cells(b: dict):
+    """Positional per-cell markdown, present only in bundles captured since
+    the walker learned tables (2.0.0a6). Older bundles fall through to the
+    joined-md row path unchanged."""
+    cells = b.get("cells")
+    return cells if isinstance(cells, list) and cells else None
+
+
+def _is_data_table(rows: list) -> bool:
+    """Data table vs layout scaffolding: a real table announces itself with
+    a header row, or repeats a regular >=2-column grid. Layout tables (HN
+    story rows, spacer rows) have irregular cell counts and no headers."""
+    if len(rows) < 2:
+        return False
+    counts = [len(_row_cells(b)) for b in rows]
+    if max(counts) < 2:
+        return False
+    if rows[0].get("header"):
+        return True
+    return len(set(counts)) == 1
+
+
+def data_table_ids(blocks: list) -> set:
+    """`tbl` ids of the <table>s whose rows form a data table (the same test
+    the emitter uses to render a pipe table). Their rows are cells of one
+    grid, not repeated feed items, however link-heavy a column is: IANA's
+    registries (2026 redesign) put a reference link in every row, which
+    made each row read as link-led and the whole registry as a feed."""
+    by_tbl = {}
+    for b in blocks:
+        if b.get("kind") == "row" and _row_cells(b) and b.get("tbl") is not None:
+            by_tbl.setdefault(b["tbl"], []).append(b)
+    return {tid for tid, rows in by_tbl.items() if _is_data_table(rows)}
+
+
 def classify(bundle: dict) -> Manifest:
     doc = bundle["doc"]
     blocks = doc.get("blocks", [])
@@ -54,8 +89,10 @@ def classify(bundle: dict) -> Manifest:
                     and visible_len(b.get("md", "")) >= 120
                     and not is_link_led(b)]
     prose_chars = sum(visible_len(b.get("md", "")) for b in prose_blocks)
+    grid_tables = data_table_ids(blocks)
     link_led = [b for b in blocks
-                if b.get("kind") in ("p", "li", "row") and is_link_led(b)]
+                if b.get("kind") in ("p", "li", "row") and is_link_led(b)
+                and not (b.get("kind") == "row" and b.get("tbl") in grid_tables)]
     total_text = sum(len(b.get("md", "")) + len(b.get("text", ""))
                      for b in blocks)
     main_text = sum(len(b.get("md", "")) + len(b.get("text", ""))

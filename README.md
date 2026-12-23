@@ -16,7 +16,7 @@ but humans get a zen-like no-fluff browsing experience, and agents get a highly 
 The compiler classifies each page's
 *shape* and emits clean, hierarchically correct markdown that can be snapshotted to archive webpages as clean markdown.
 
-mdb includes an archive store,
+mdb includes additional tools like an archive store,
 change-watching sensors, an MCP server for agents, speech output ideal for sight-challenged users.
 
 - **Full browser feature-set** mdb reads your Safari cookies by default so your logged-in
@@ -32,7 +32,7 @@ change-watching sensors, an MCP server for agents, speech output ideal for sight
   (source, retrieved, mode, shape+confidence, extractor version) and a
   body content-hash. Same page state → identical body. Pages become
   versionable.
-- **Reader's-choice ad policy.** Tracker hosts are blocked at the
+- **Choose your ad 'stance'** Tracker hosts are blocked at the
   network; first-party ad furniture (reddit promoted posts, AdSense
   slots) is dropped by per-host policy rules (`policy.py`) — each rule
   carries its why, removal is counted in front-matter
@@ -82,8 +82,8 @@ The same properties make it an exellent open-source intel tool:
 brew install giantravens/tap/mdbrowse     # installs mdb and mdb-mcp
 ```
 
-mdb drives your installed Google Chrome when present. Without Chrome,
-give Playwright its own engine once: `playwright install chromium`.
+mdb installs its own Chromium the first time it needs one (about 350 MB,
+under a minute), in its own data folder. See "Which browser mdb uses" below.
 
 From source instead:
 
@@ -134,7 +134,8 @@ Three pieces are involved:
 - A local Python environment: `.venv/` inside this folder. It keeps
   mdb's Python packages separate from the rest of your computer.
 - A Playwright Chromium browser: the browser engine mdb uses for page
-  capture. This is separate from Safari, Chrome, and Firefox.
+  capture. This is separate from Safari, Chrome, and Firefox. mdb keeps
+  it in its own data folder and installs it itself.
 
 ### One-time setup
 
@@ -169,7 +170,7 @@ If you prefer to do the same setup by hand:
 ```bash
 uv venv
 uv pip install -e .
-.venv/bin/playwright install chromium
+.venv/bin/mdb --install-browser
 ```
 
 Set `MDBROWSE_NO_BOOTSTRAP=1` if you want `./mdb` to fail instead of
@@ -184,12 +185,12 @@ environment, then install mdb and its browser there:
 ```bash
 cd ~/Desktop/notebook/code/mdbrowse
 uv pip install -e .
-python -m playwright install chromium
+mdb --install-browser
 mdb --version
 ```
 
-The important rule is that `mdb`, the Python packages, and Playwright's
-Chromium install must belong to the same active environment. If you use
+The important rule is that `mdb` and its Python packages must belong to
+the same active environment. If you use
 your own environment, run `mdb ...` instead of `./mdb ...`; the repo-root
 `./mdb` launcher is designed around this checkout's `.venv`.
 
@@ -210,7 +211,7 @@ Now try the interactive reader:
 ./mdb https://news.ycombinator.com
 ```
 
-Useful first keys:
+Useful first (vim-like) keys:
 
 - `j` and `k` move down and up.
 - `Tab` moves to the next link or image.
@@ -225,32 +226,11 @@ Mouse wheel scrolling and clicking links also work in most terminals.
 
 ### Running mdb from anywhere
 
-The safest command is always `./mdb` from inside the project folder.
+The safest command is always `./mdb` from inside the project folder but you can place it anywhere on your path.
 
-If your shell has `~/bin` on `PATH`, this repository can also be exposed
-as `mdb` from any folder:
+Installing with brew is the simplest way to install it and keep it updated.
 
-```bash
-mkdir -p ~/bin
-ln -sf ~/Desktop/notebook/code/mdbrowse/mdb ~/bin/mdb
-```
-
-Open a new Terminal window and test:
-
-```bash
-mdb --version
-```
-
-If `mdb` says "command not found", use `./mdb` from the project folder
-until your shell `PATH` includes `~/bin`.
-
-### Common things to do
-
-Read a page interactively:
-
-```bash
-./mdb https://www.wikipedia.org
-```
+Some fun mdb tricks:
 
 Print a page without opening the reader:
 
@@ -258,7 +238,7 @@ Print a page without opening the reader:
 ./mdb https://example.com --plain
 ```
 
-Search the web:
+Search the web from your terminal:
 
 ```bash
 ./mdb search "most useful open source intel tools"
@@ -271,7 +251,7 @@ Save a page as Markdown in Safari's download folder:
 ./mdb https://example.com --save-to research/example.md
 ```
 
-Add a page to mdb's searchable machine archive:
+Add a page to your searchable archive:
 
 ```bash
 ./mdb https://example.com --archive
@@ -291,9 +271,6 @@ Download a linked file:
 ```
 
 ### Where files go
-
-The project folder contains code. Generated user data goes somewhere
-more appropriate for your operating system.
 
 Explicitly saved pages and downloaded links go to Safari's configured
 download folder on macOS (normally `~/Downloads`). In the reader, `s`
@@ -357,17 +334,33 @@ uv venv
 uv pip install -e .
 ```
 
-If mdb says the browser is missing:
+If mdb says the browser is missing, it normally installs it by itself.
+If that failed (no network, for example), retry with:
 
 ```bash
-.venv/bin/playwright install chromium
+mdb --install-browser
 ```
 
-If you are using your own Python environment instead of `.venv`, run:
+Do not use a bare `playwright install`: that runs whichever Playwright is
+first on your PATH, which may be a different version installing into a
+different folder.
 
-```bash
-python -m playwright install chromium
-```
+### Which browser mdb uses
+
+mdb pins its Playwright version, and each Playwright version works with
+exactly one Chromium build. So by default mdb keeps that build in its own
+folder (`~/Library/Application Support/mdbrowse/browsers` on macOS,
+`~/.local/share/mdbrowse/browsers` on Linux), where other tools' Playwright
+installs and cache cleanups cannot break it. If it goes missing, mdb
+reinstalls it once and logs that to `heal.jsonl` in the same data folder.
+
+To use a different browser, set one of these (first match wins):
+
+| Variable | Effect |
+|---|---|
+| `MDB_CHROMIUM` | Path to a Chromium or Chrome executable. mdb uses it as is and never installs or repairs it. |
+| `MDB_BROWSERS_PATH` | A Playwright browsers folder just for mdb. |
+| `PLAYWRIGHT_BROWSERS_PATH` | If already set in your environment, mdb honours it like any Playwright tool. |
 
 If a site blocks the background browser, try a visible browser window:
 

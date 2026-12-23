@@ -40,6 +40,31 @@ def _json_url(url: str) -> str:
     return urlunparse(p._replace(netloc="www.reddit.com", path=path, query=""))
 
 
+def _is_search(url: str) -> bool:
+    """Reddit 403s search over .json even with a logged-in session
+    (verified 2026-11-25, site-wide and restrict_sr), so searches go
+    straight to the HTML path instead of paying for a refused fetch."""
+    return urlparse(url).path.rstrip("/").split("/")[-1].lower() == "search"
+
+
+def _search_form(url: str) -> dict:
+    """The search box the HTML page would have offered, as a walker-style
+    form block, so a browser-free listing stays searchable in the reader.
+    Subreddit listings search within the subreddit; everything else is
+    site-wide. Submitting is a GET to reddit's search page, which the
+    HTML path (old.reddit) renders; see _is_search."""
+    parts = urlparse(url).path.strip("/").split("/")
+    if len(parts) >= 2 and parts[0].lower() == "r" and parts[1]:
+        sub = parts[1]
+        action = f"https://www.reddit.com/r/{sub}/search?restrict_sr=on"
+        label = f"Search r/{sub}"
+    else:
+        action, label = "https://www.reddit.com/search", "Search reddit"
+    return {"kind": "form", "md": "", "links": [], "images": [],
+            "landmark": "main", "action": action, "param": "q",
+            "label": label, "hidden": {}}
+
+
 def _fmt_count(n) -> str:
     try:
         n = int(n)
@@ -126,7 +151,7 @@ def json_bundle(url: str, private: bool = False):
     """Capture bundle from reddit's .json, or None to fall back to HTML.
     None when: private (no cookies to send), the fetch fails/403s, or
     the payload isn't the JSON shape we understand."""
-    if private:
+    if private or _is_search(url):
         return None
     import httpx
     from .capture import DESKTOP_UA
@@ -191,6 +216,6 @@ def json_bundle(url: str, private: bool = False):
             return None
         host = urlparse(url).path.strip("/") or "reddit"
         title = f"reddit — {host}"
-        return _bundle(url, title, rows)
+        return _bundle(url, title, [_search_form(url)] + rows)
 
     return None

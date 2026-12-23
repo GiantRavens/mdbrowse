@@ -6,13 +6,13 @@ py="$here/.venv/bin/python"
 if [ ! -x "$py" ]; then
     if [ "${MDBROWSE_NO_BOOTSTRAP:-}" = "1" ]; then
         echo "mdb: no venv at $here/.venv" >&2
-        echo "  build it: cd $here && uv venv && uv pip install -e . && .venv/bin/playwright install chromium" >&2
+        echo "  build it: cd $here && uv venv && uv pip install -e . && .venv/bin/mdb --install-browser" >&2
         exit 1
     fi
     if ! command -v uv >/dev/null 2>&1; then
         echo "mdb: no venv at $here/.venv, and uv is not installed" >&2
         echo "  install uv, then run: $here/mdb" >&2
-        echo "  manual setup: cd $here && uv venv && uv pip install -e . && .venv/bin/playwright install chromium" >&2
+        echo "  manual setup: cd $here && uv venv && uv pip install -e . && .venv/bin/mdb --install-browser" >&2
         exit 1
     fi
 
@@ -24,12 +24,12 @@ if [ ! -x "$py" ]; then
         cd "$here" &&
         uv venv &&
         uv pip install -e . &&
-        .venv/bin/playwright install chromium
+        .venv/bin/mdb --install-browser
     )
     rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "mdb: setup failed during first-run bootstrap" >&2
-        echo "  retry manually: cd $here && uv venv && uv pip install -e . && .venv/bin/playwright install chromium" >&2
+        echo "  retry manually: cd $here && uv venv && uv pip install -e . && .venv/bin/mdb --install-browser" >&2
         exit "$rc"
     fi
     if [ ! -x "$py" ]; then
