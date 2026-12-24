@@ -4,6 +4,12 @@ All notable changes to mdbrowse. Newest first.
 
 ## Unreleased
 
+### Fish completions, and Homebrew installs from main work again
+
+`mdb completion fish` now works. Current Homebrew asks for fish completions
+while installing, so `brew install --HEAD giantravens/tap/mdbrowse` failed
+without it.
+
 ### Summarize, ask and the screenshot checker can record their cost
 
 `S`, `a`, `mdb watch digest` and `mdb oracle` still call `claude -p`. You can
