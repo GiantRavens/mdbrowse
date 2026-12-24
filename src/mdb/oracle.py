@@ -15,7 +15,6 @@ re-run. Predicted vs actual, per the honing doctrine.
 
 import os
 import re
-import subprocess
 import sys
 import time
 
@@ -80,10 +79,12 @@ def run(url: str, private: bool = False) -> int:
     print(f"oracle: screenshot {png} "
           f"({os.path.getsize(png) // 1024} KB); judging via claude -p …")
 
-    r = subprocess.run(
-        ["claude", "-p", PROMPT.format(png=png, shape=manifest.shape),
-         "--allowedTools", "Read"],
-        input=body[:BODY_CAP], capture_output=True, text=True, timeout=TIMEOUT)
+    from . import summon
+    if not summon.available():
+        print(f"oracle: cannot judge: {summon.why_unavailable()}", file=sys.stderr)
+        return 1
+    r = summon.run(PROMPT.format(png=png, shape=manifest.shape), purpose="oracle",
+                   timeout=TIMEOUT, input_text=body[:BODY_CAP], args=["--allowedTools", "Read"])
     if r.returncode != 0 or not r.stdout.strip():
         print(f"oracle: judge failed: {(r.stderr or r.stdout)[:300]}",
               file=sys.stderr)

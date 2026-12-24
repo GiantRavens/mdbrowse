@@ -9,8 +9,7 @@ reader, so every existing verb works on them: scroll, search, speak (v),
 archive (s), back (H). An LLM answer is just another document.
 """
 
-import shutil
-import subprocess
+from . import summon
 
 BODY_CAP = 60_000        # chars of page fed to the model
 TIMEOUT = 180.0
@@ -33,15 +32,11 @@ ASK = (
 
 
 def available() -> bool:
-    return shutil.which("claude") is not None
+    return summon.available()
 
 
-def _run(instruction: str, body_md: str) -> str:
-    r = subprocess.run(
-        ["claude", "-p", instruction],
-        input=body_md[:BODY_CAP],
-        capture_output=True, text=True, timeout=TIMEOUT,
-    )
+def _run(instruction: str, body_md: str, purpose: str) -> str:
+    r = summon.run(instruction, purpose=purpose, timeout=TIMEOUT, input_text=body_md[:BODY_CAP])
     if r.returncode != 0:
         err = (r.stderr or r.stdout or "").strip()[:200]
         raise RuntimeError(f"claude -p failed: {err or 'no output'}")
@@ -53,9 +48,9 @@ def _run(instruction: str, body_md: str) -> str:
 
 def summarize(body_md: str, url: str = "") -> str:
     header = f"(page source: {url})\n\n" if url else ""
-    return _run(SUMMARIZE, header + body_md)
+    return _run(SUMMARIZE, header + body_md, "summarize")
 
 
 def ask(body_md: str, question: str, url: str = "") -> str:
     header = f"(page source: {url})\n\n" if url else ""
-    return _run(ASK.format(q=question.strip()), header + body_md)
+    return _run(ASK.format(q=question.strip()), header + body_md, "ask")

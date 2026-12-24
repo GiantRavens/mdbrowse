@@ -281,7 +281,7 @@ def digest(days: int = 7) -> int:
         "language — lead with the most significant change overall. If a "
         "watch shows only trivial churn, one short line. Plain markdown, "
         f"no preamble. Period: the last {days} days.")
-    print(assist._run(prompt, "\n\n".join(chunks)[:50000]))
+    print(assist._run(prompt, "\n\n".join(chunks)[:50000], "watch-digest"))
     return 0
 
 

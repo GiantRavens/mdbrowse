@@ -4,6 +4,14 @@ All notable changes to mdbrowse. Newest first.
 
 ## Unreleased
 
+### Summarize, ask and the screenshot checker can record their cost
+
+`S`, `a`, `mdb watch digest` and `mdb oracle` still call `claude -p`. You can
+now put a helper between mdb and that call, for example to log what each one
+cost: set `MDB_LLM_HELPER` to a Python file, or place `llm_receipt.py` in
+mdb's data folder. With no helper, nothing changes. `MDB_CLAUDE_MODEL` picks
+the model.
+
 ### mdb keeps its own browser
 
 Playwright is now pinned (`playwright==1.61.0`), and mdb keeps the Chromium

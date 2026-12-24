@@ -1323,7 +1323,8 @@ class Reader:
             if c in (ord("S"), ord("a")):    # LLM: summarize / ask this page
                 from . import assist
                 if not assist.available():
-                    self.msg = "claude CLI not found on PATH"
+                    from . import summon
+                    self.msg = f"no LLM assist: {summon.why_unavailable()}"
                     continue
                 if not page.body.strip():
                     self.msg = "nothing to send"
