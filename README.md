@@ -558,6 +558,15 @@ numbers (2026-07-05): mdb is the only contender with 100% recall AND
 navigable links AND surviving structure; raw HTML costs ~9× mdb's
 tokens per fact; the pandoc pipeline emits 2 tokens for all of HN.
 
+## Releasing (maintainer)
+
+Commit the release first: the new version in `pyproject.toml` and
+`src/mdb/__init__.py`, and a `CHANGELOG.md` heading that names it. Then
+`scripts/release.sh --dry-run`, and `scripts/release.sh`. It runs the full
+gate before anything is pushed, then pushes, tags, creates the GitHub release
+and points the Homebrew formula at the new tarball. If it stops partway, fix
+the cause and run it again.
+
 ## History
 
 v1 (a single-file `mdbrowse.py`: fetch → strip → convert → repair) was
