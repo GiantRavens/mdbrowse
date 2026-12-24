@@ -88,6 +88,15 @@ def load():
     return _cache
 
 
+def capture_mode(private: bool) -> str:
+    """What a capture's provenance may claim. "authenticated" only when there
+    were cookies to send: Linux has no cookie source, and macOS without Full
+    Disk Access reads none."""
+    if private:
+        return "private"
+    return "authenticated" if load() else "anonymous"
+
+
 def for_httpx(cookies=None):
     """Build an httpx.Cookies jar with proper domain/path scoping, so the
     right cookies go to the right host even across redirects (used for

@@ -4,6 +4,14 @@ All notable changes to mdbrowse. Newest first.
 
 ## Unreleased
 
+### Linux: copy and open work, and captures say they are signed out
+
+On Linux, `y` now copies through `wl-copy`, `xclip` or `xsel`, and `O` opens
+your desktop browser. mdb has no cookie source there, so front matter now says
+`mode: "anonymous"` where it used to say `authenticated`. The same label
+appears on a Mac when mdb cannot read Safari's cookies. The README lists what
+differs on Linux.
+
 ### An installer that says what it will do, and can be re-run
 
 `sh scripts/install.sh` sets mdb up from a source checkout. It first lists

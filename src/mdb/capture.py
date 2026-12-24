@@ -1095,7 +1095,7 @@ class Engine:
                     "url": doc.get("url") or page.url,
                     "fetched_at": datetime.datetime.now()
                         .astimezone().isoformat(timespec="seconds"),
-                    "mode": "private" if self._private else "authenticated",
+                    "mode": safari_cookies.capture_mode(self._private),
                     "extractor": EXTRACTOR_VERSION,
                     "elapsed_ms": int((time.monotonic() - t0) * 1000),
                     "policy_killed": doc.get("policyKilled", 0),
@@ -1270,7 +1270,7 @@ class Engine:
                     "url": doc.get("url") or page.url,
                     "fetched_at": datetime.datetime.now()
                         .astimezone().isoformat(timespec="seconds"),
-                    "mode": "private" if self._private else "authenticated",
+                    "mode": safari_cookies.capture_mode(self._private),
                     "extractor": EXTRACTOR_VERSION,
                     "elapsed_ms": int((time.monotonic() - t0) * 1000),
                     "policy_killed": doc.get("policyKilled", 0),

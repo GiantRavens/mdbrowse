@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from . import cookies as safari_cookies
+from . import host
 from .capture import Engine
 from .classify import classify
 from .emit import emit, emit_body
@@ -689,26 +690,6 @@ def _raise_quicklook() -> None:
         pass
 
 
-def open_in_browser(url: str) -> str:
-    """Open the live URL in the user's browser of choice.
-
-    MDBROWSE_BROWSER names the app ('Google Chrome', 'Firefox', ...);
-    default is Safari, whose session mdb already rides. Returns the app
-    name used, '' on failure."""
-    if not url.startswith(("http://", "https://")):
-        return ""
-    app = os.environ.get("MDBROWSE_BROWSER", "Safari")
-    try:
-        r = subprocess.run(["open", "-a", app, url], check=False, timeout=5,
-                           capture_output=True)
-        if r.returncode != 0:       # unknown app name -> system default
-            subprocess.run(["open", url], check=False, timeout=5)
-            return "default browser"
-        return app
-    except Exception:
-        return ""
-
-
 # ---------------------------------------------------------------------------
 # The reader
 # ---------------------------------------------------------------------------
@@ -1037,7 +1018,7 @@ class Reader:
 
         def copy_url(target):
             try:
-                subprocess.run(["pbcopy"], input=target.encode(), check=True)
+                host.copy(target)
                 self.msg = f"copied: {target[:90]}"
             except Exception as e:
                 self.msg = f"copy failed: {e}"
@@ -1263,7 +1244,7 @@ class Reader:
                         self.msg = f"save failed: {e}"
                 continue
             if c == ord("O"):
-                app = open_in_browser(page.url)
+                app = host.open_url(page.url)
                 self.msg = (f"opened in {app}" if app
                             else "couldn't open a browser")
                 continue

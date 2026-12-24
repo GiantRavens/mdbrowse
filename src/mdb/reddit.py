@@ -20,6 +20,7 @@ import re
 from urllib.parse import urlparse, urlunparse
 
 from . import EXTRACTOR_VERSION
+from . import cookies as safari_cookies
 
 REDDIT_HOSTS = ("reddit.com", "www.reddit.com", "old.reddit.com",
                 "np.reddit.com", "i.reddit.com", "m.reddit.com")
@@ -138,7 +139,7 @@ def _bundle(url: str, title: str, blocks: list) -> dict:
     now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     return {
         "meta": {"requested_url": url, "url": url, "fetched_at": now,
-                 "mode": "authenticated", "extractor": EXTRACTOR_VERSION,
+                 "mode": safari_cookies.capture_mode(False), "extractor": EXTRACTOR_VERSION,
                  "elapsed_ms": 0, "source": "reddit-json"},
         "doc": {"url": url, "title": title, "lang": "en", "feeds": [],
                 "description": "", "viewport": [980, 1200], "docHeight": 0,

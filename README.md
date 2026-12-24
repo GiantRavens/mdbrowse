@@ -298,6 +298,28 @@ older defaults. They are safe to move into the new app-data folders, or
 you can keep using them by setting `MDBROWSE_ARCHIVE` and
 `MDBROWSE_WATCH_DIR`.
 
+### Linux
+
+Capture, the warm background browser, search, feeds, watch, archive, save,
+download and the MCP server run on Linux. Checked on Debian 13, x86_64.
+
+```bash
+sh scripts/install.sh --install-uv
+# if the browser lacks system libraries:
+sudo .venv/bin/python -m playwright install-deps chromium
+```
+
+What differs from macOS:
+
+- **Cookies.** mdb has no cookie source on Linux, so pages are fetched
+  signed out and their front matter says `mode: "anonymous"`. For X and
+  Reddit the optional authenticated backends above still work.
+- **Copy** (`y`, `Y`) needs `wl-clipboard`, `xclip` or `xsel`.
+- **Open in browser** (`O`) uses `xdg-open`, or the command named in
+  `MDBROWSE_BROWSER`. It needs a desktop session.
+- **Not available:** the Safari start page, bookmarks and Reading List, and
+  speech (`--speak`, `v`).
+
 ### Privacy basics
 
 By default, mdb reads Safari cookies on macOS so pages look like they do
