@@ -7,7 +7,9 @@ dependencies = [
     "httpx",
     "rich",
     "playwright==1.61.0",  # pinned: each release expects one exact Chromium build
-    "mcp",
+    "mcp<2",  # mdb.mcp uses the 1.x FastMCP API
+    # cryptography 49 ships no Intel macOS wheel and its source build needs OpenSSL
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [project.scripts]

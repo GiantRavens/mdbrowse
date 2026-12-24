@@ -4,6 +4,18 @@ All notable changes to mdbrowse. Newest first.
 
 ## Unreleased
 
+### An installer that says what it will do, and can be re-run
+
+`sh scripts/install.sh` sets mdb up from a source checkout. It first lists
+what it found (system, uv, Python, browser, where commands will go), installs
+in phases, and finishes with four checks. If it is interrupted, run it again.
+Add `--install-uv` if you do not have uv, `--plan` to only look, or
+`--uninstall-plan` to see what to remove.
+
+This also fixes source installs on Intel Macs, where pip chose a
+`cryptography` with no ready-made build, and everywhere else where it could
+choose `mcp` 2 and break the MCP server. A symlink to `./mdb` now works too.
+
 ### Fish completions, and Homebrew installs from main work again
 
 `mdb completion fish` now works. Current Homebrew asks for fish completions

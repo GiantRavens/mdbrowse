@@ -7,3 +7,4 @@ tasks/
 .punchlist/
 .serena/
 *.sync-conflict-*
+.venv.partial-*/

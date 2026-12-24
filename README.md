@@ -90,7 +90,7 @@ From source instead:
 ```bash
 git clone https://github.com/GiantRavens/mdbrowse
 cd mdbrowse
-./mdb --version         # first run builds .venv (via uv) and installs Chromium
+sh scripts/install.sh   # preflight, install, verify (add --install-uv if uv is missing)
 ```
 
 The project `.venv` is host-local. Not mandatory either: any Python
@@ -146,24 +146,27 @@ somewhere else, use that folder instead:
 cd ~/Documents/mdbrowse
 ```
 
-Run mdb once. The first run creates the local Python environment,
-installs mdb into it, and installs the browser engine mdb needs:
+Run the installer:
 
 ```bash
-./mdb --version
+sh scripts/install.sh --plan   # what it found and what it will do; changes nothing
+sh scripts/install.sh          # do it
 ```
 
-You will see first-run setup messages like:
+It creates the local Python environment, installs mdb into it, installs
+the browser engine, links `mdb` and `mdb-mcp` into `~/.local/bin`, and then
+checks the result: version, built-in self-test, one live page, and the MCP
+server import, each with how much a pass tells you.
 
-```text
-mdb: first-run setup
-  project: /Users/you/.../mdbrowse
-  venv:    /Users/you/.../mdbrowse/.venv
-  phases:  create venv -> install mdb -> install Chromium
-```
+- `--install-uv` fetches `uv` for your user if you do not have it.
+- If it stops partway, run it again. A `.venv` that cannot be used is
+  renamed to `.venv.partial-<time>`, never deleted.
+- Each phase's start, finish and failure is recorded in `install.jsonl`
+  in mdb's data folder.
+- `--uninstall-plan` lists what to remove or update. It runs nothing.
 
-If that finishes by printing a version number, setup worked. Later runs
-reuse the same `.venv` and start normally.
+Running `./mdb` in a fresh checkout does the same install, without the
+links and checks.
 
 If you prefer to do the same setup by hand:
 
@@ -326,8 +329,8 @@ If `uv` is missing, install it first. On macOS with Homebrew:
 brew install uv
 ```
 
-If first-run setup fails, run the setup steps manually from the project
-folder so you can see exactly which phase failed:
+If first-run setup fails, the message names the phase and what to do. You
+can also run the steps by hand from the project folder:
 
 ```bash
 uv venv

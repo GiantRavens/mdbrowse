@@ -1,40 +1,25 @@
 #!/bin/sh
 # mdb — v2 launcher, living next to its .venv.
 # The venv is host-local and never synced; first run builds it if possible.
-here="$(cd "$(dirname "$0")" && pwd)"
+# $0 may be a symlink on PATH: follow it to find the checkout.
+self=$0
+while [ -L "$self" ]; do
+    link=$(readlink "$self")
+    case "$link" in
+        /*) self=$link ;;
+        *)  self=$(dirname "$self")/$link ;;
+    esac
+done
+here="$(cd "$(dirname "$self")" && pwd -P)"
 py="$here/.venv/bin/python"
-if [ ! -x "$py" ]; then
+# the console entry point exists only once dependencies installed completely
+if [ ! -x "$py" ] || [ ! -x "$here/.venv/bin/mdb" ]; then
     if [ "${MDBROWSE_NO_BOOTSTRAP:-}" = "1" ]; then
-        echo "mdb: no venv at $here/.venv" >&2
-        echo "  build it: cd $here && uv venv && uv pip install -e . && .venv/bin/mdb --install-browser" >&2
+        echo "mdb: no complete venv at $here/.venv" >&2
+        echo "  build it: sh $here/scripts/install.sh" >&2
         exit 1
     fi
-    if ! command -v uv >/dev/null 2>&1; then
-        echo "mdb: no venv at $here/.venv, and uv is not installed" >&2
-        echo "  install uv, then run: $here/mdb" >&2
-        echo "  manual setup: cd $here && uv venv && uv pip install -e . && .venv/bin/mdb --install-browser" >&2
-        exit 1
-    fi
-
     echo "mdb: first-run setup" >&2
-    echo "  project: $here" >&2
-    echo "  venv:    $here/.venv" >&2
-    echo "  phases:  create venv -> install mdb -> install Chromium" >&2
-    (
-        cd "$here" &&
-        uv venv &&
-        uv pip install -e . &&
-        .venv/bin/mdb --install-browser
-    )
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
-        echo "mdb: setup failed during first-run bootstrap" >&2
-        echo "  retry manually: cd $here && uv venv && uv pip install -e . && .venv/bin/mdb --install-browser" >&2
-        exit "$rc"
-    fi
-    if [ ! -x "$py" ]; then
-        echo "mdb: setup finished, but $py was not created" >&2
-        exit 1
-    fi
+    sh "$here/scripts/install.sh" --no-links --no-verify >&2 || exit $?
 fi
 exec "$py" -m mdb.cli "$@"
