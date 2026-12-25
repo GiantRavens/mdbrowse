@@ -648,6 +648,50 @@ def _settle(page, budget_ms: int, wait_selector: str = None) -> None:
         page.wait_for_timeout(150)
 
 
+_READY_JS = ("!!document.documentElement && !!document.body"
+             " && document.readyState !== 'loading'")
+_SWAP_MARKERS = ("Execution context was destroyed",
+                 "Cannot read properties of null (reading")
+
+
+def _ready(page) -> bool:
+    try:
+        return bool(page.evaluate(_READY_JS))
+    except Exception:           # mid-navigation: there is no document to ask
+        return False
+
+
+def _walk(page, script: str, selectors, deadline: float,
+          wait_selector: str = None) -> dict:
+    """Run the walker on a document that exists. A redirect or reload can
+    swap the document out after settle (bbc.co.uk -> bbc.com, which then
+    loads again), and a read landing there finds no <html> or <body>. So:
+    wait for the new document, settle it, read; three tries at most."""
+    wait_end = min(deadline, time.monotonic() + 5.0)    # shared by all tries
+    for attempt in range(3):
+        if not _ready(page):
+            while time.monotonic() < wait_end and not _ready(page):
+                page.wait_for_timeout(100)
+            if _ready(page):        # the new document needs its own settle
+                left_ms = int((deadline - time.monotonic()) * 1000)
+                _settle(page, max(0, min(4000, left_ms)), wait_selector)
+        # Not ready after the wait still gets read: a slow load that was
+        # salvaged is mid-parse but has content.
+        try:
+            return page.evaluate(script, selectors)
+        except Exception as e:
+            if not any(m in str(e) for m in _SWAP_MARKERS):
+                raise
+            if attempt < 2 and time.monotonic() < deadline:
+                continue
+            if _ready(page):        # a sound document: a real walker bug
+                raise
+            raise RuntimeError(
+                "page has no readable document: it kept navigating or "
+                "replacing itself, or it is not HTML. Retry, or try "
+                "--headed") from e
+
+
 class Engine:
     """A warm browser reused across captures (first page pays the launch)."""
 
@@ -1076,8 +1120,9 @@ class Engine:
                 settle_ms = max(2000, int((wd_budget - (time.monotonic() - t0)) * 1000) - 3000)
             _settle(page, min(budget_ms, settle_ms), wait_selector)
             from .policy import kill_selectors
-            doc = page.evaluate(_walker_source(),
-                                kill_selectors(urlparse(page.url).hostname))
+            doc = _walk(page, _walker_source(),
+                        kill_selectors(urlparse(page.url).hostname),
+                        t0 + wd_budget - 3, wait_selector)
             _err = chrome_error(doc, url)
             if _err:
                 raise RuntimeError(_err)
@@ -1259,8 +1304,9 @@ class Engine:
             self._submit_and_wait(page, submit, filled, budget_ms)
             _settle(page, min(budget_ms, 8000), wait_selector)
             from .policy import kill_selectors
-            doc = page.evaluate(_walker_source(),
-                                kill_selectors(urlparse(page.url).hostname))
+            doc = _walk(page, _walker_source(),
+                        kill_selectors(urlparse(page.url).hostname),
+                        time.monotonic() + 10, wait_selector)
             _err = chrome_error(doc, url)
             if _err:
                 raise RuntimeError(_err)

@@ -4,6 +4,13 @@ All notable changes to mdbrowse. Newest first.
 
 ## Unreleased
 
+### Pages that redirect or reload no longer fail at random
+
+Some sites move you on, or load themselves again, just after they open. mdb
+could read the page at that moment and fail with a `TypeError`, as it
+sometimes did on bbc.co.uk. It now waits for the new page and reads that one.
+A page that never gives a readable document gets a plain error saying so.
+
 ### Linux: copy and open work, and captures say they are signed out
 
 On Linux, `y` now copies through `wl-copy`, `xclip` or `xsel`, and `O` opens
