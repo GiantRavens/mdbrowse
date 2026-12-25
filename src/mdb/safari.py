@@ -14,6 +14,7 @@ through Safari itself, so the item syncs to all devices properly.
 import os
 import plistlib
 import subprocess
+import sys
 
 BOOKMARKS_PLIST = os.path.expanduser("~/Library/Safari/Bookmarks.plist")
 _SKIP_FOLDERS = {"BookmarksBar", "BookmarksMenu", "com.apple.ReadingList"}
@@ -24,6 +25,15 @@ PERMISSION_PAGE = (
     "1. System Settings → Privacy & Security → **Full Disk Access**\n"
     "2. Enable your terminal app (Terminal, iTerm, …)\n"
     "3. Quit and reopen the terminal, then try again."
+)
+
+
+NO_SAFARI_PAGE = (
+    "# mdbrowse\n\n"
+    "The start page, bookmarks and Reading List come from Safari, which this "
+    "system does not have.\n\n"
+    "- Open a page: `mdb example.com`, or press `:` in the reader\n"
+    "- Search: `mdb ddg your words`, or press `s` in the reader"
 )
 
 
@@ -76,6 +86,8 @@ def _md_list(items):
 
 def page_markdown(kind: str) -> str:
     """Render a safari: pseudo-page ('start' | 'bookmarks' | 'reading')."""
+    if sys.platform != "darwin":
+        return NO_SAFARI_PAGE
     try:
         bookmarks, reading = read_bookmarks()
     except FileNotFoundError:

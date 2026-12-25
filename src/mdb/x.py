@@ -250,7 +250,7 @@ def _blocks(d: dict) -> list:
     return blocks
 
 
-def _bundle(url: str, d: dict) -> dict:
+def _bundle(url: str, d: dict, private: bool = False) -> dict:
     now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     user = d.get("user") or {}
     handle = user.get("screen_name") or "x"
@@ -260,7 +260,7 @@ def _bundle(url: str, d: dict) -> dict:
     blocks = _blocks(d)
     return {
         "meta": {"requested_url": url, "url": url, "fetched_at": now,
-                 "mode": "authenticated", "extractor": EXTRACTOR_VERSION,
+                 "mode": "private" if private else "anonymous", "extractor": EXTRACTOR_VERSION,
                  "elapsed_ms": 0, "source": "x-syndication"},
         "doc": {"url": url, "title": title, "lang": d.get("lang") or "en",
                 "feeds": [], "description": text[:200], "viewport": [980, 1200],
@@ -291,4 +291,4 @@ def x_bundle(url: str, tweet_id: str, private: bool = False):
     if not isinstance(d, dict) or d.get("__typename") != "Tweet" \
             or not d.get("text") and not d.get("mediaDetails"):
         return None
-    return _bundle(url, d)
+    return _bundle(url, d, private)

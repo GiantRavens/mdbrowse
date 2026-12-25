@@ -4,14 +4,16 @@ fetch with "Target page, context or browser has been closed".
 
 Unit tests mock Playwright; LiveRelaunchTest kills a real warm browser and
 needs the venv's Chromium (skipped with MDBROWSE_LIVE=0)."""
+import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from mdb.capture import Engine, browser_closed
+from mdb.capture import Engine, _descendant_browsers, browser_closed
 
 CLOSED = "BrowserContext.new_page: Target page, context or browser has been closed"
 
@@ -31,6 +33,14 @@ class BrowserClosedSensorTest(unittest.TestCase):
 
 
 class NewPageRelaunchTest(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = mock.patch.dict(os.environ, {"MDBROWSE_HOME": home.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.log = os.path.join(home.name, "relaunch.jsonl")
+
     def _engine(self, connected=True):
         eng = Engine()
         eng._browser = mock.Mock()
@@ -52,6 +62,8 @@ class NewPageRelaunchTest(unittest.TestCase):
         with mock.patch.object(eng, "_relaunch", side_effect=self._fresh(eng, page)) as rl:
             self.assertIs(eng._new_page(), page)
         rl.assert_called_once()
+        with open(self.log) as f:
+            self.assertEqual(json.loads(f.readline())["event"], "relaunch")
 
     def test_disconnected_browser_relaunches_before_new_page(self):
         eng, page = self._engine(connected=False), object()
@@ -80,6 +92,29 @@ class NewPageRelaunchTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 eng._new_page()
         rl.assert_not_called()
+
+
+@unittest.skipIf(os.environ.get("MDBROWSE_LIVE") == "0", "live browser test disabled")
+class LiveSiblingTest(unittest.TestCase):
+    def test_watchdog_list_holds_only_its_own_engine(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            a, b = Engine(private=True, pw=pw), Engine(private=True, pw=pw)
+            try:
+                a._ensure()
+                b._ensure()
+                mine = set(_descendant_browsers(os.getpid(), a._token))
+                theirs = set(_descendant_browsers(os.getpid(), b._token))
+                self.assertTrue(mine and theirs)
+                self.assertFalse(mine & theirs)
+                for pid in mine:
+                    os.kill(pid, 9)
+                page = b._new_page()
+                page.set_content("<p>still here</p>")
+                self.assertIn("still here", page.content())
+            finally:
+                a.close()
+                b.close()
 
 
 @unittest.skipIf(os.environ.get("MDBROWSE_LIVE") == "0", "live browser test disabled")

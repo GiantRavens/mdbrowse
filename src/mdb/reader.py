@@ -1349,7 +1349,9 @@ class Reader:
                             start = i
                             break
                 text = speech.from_llines(page.llines, start)
-                if text.strip():
+                if not speech.available():
+                    self.msg = speech.UNAVAILABLE
+                elif text.strip():
                     self._say = speech.speak(text, self.voice)
                     self.msg = "speaking… (v stops)"
                 else:
@@ -1359,7 +1361,9 @@ class Reader:
                 from . import safari
                 title = (page.bundle["doc"].get("title")
                          if page.bundle else None)
-                if page.url.startswith(("http://", "https://")):
+                if sys.platform != "darwin":
+                    self.msg = "Reading List is Safari only (macOS)"
+                elif page.url.startswith(("http://", "https://")):
                     ok = safari.add_reading_list(page.url, title)
                     self.msg = ("added to Safari Reading List" if ok
                                 else "couldn't add (check Automation "

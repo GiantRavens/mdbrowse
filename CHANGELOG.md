@@ -4,6 +4,26 @@ All notable changes to mdbrowse. Newest first.
 
 ## Unreleased
 
+### Sign in on Linux with a cookies.txt file
+
+Set `MDB_COOKIES_FILE` to a `cookies.txt` exported from your browser and mdb
+sends those cookies, so Linux can reach pages you are signed in to. Treat the
+file like a password.
+
+### Linux says what it cannot do
+
+Bare `mdb` used to open an empty Safari page, and the speech and Reading List
+keys failed without a word. Each now says it needs macOS.
+
+### One stuck page no longer takes other browsers with it
+
+When a page hung, mdb closed every browser it had started, including ones
+busy with other work. It now closes only the stuck one.
+
+### X posts fetched without sign-in say so
+
+Their front matter said `mode: "authenticated"`. It now says `anonymous`.
+
 ### Pages that redirect or reload no longer fail at random
 
 Some sites move you on, or load themselves again, just after they open. mdb

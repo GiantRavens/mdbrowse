@@ -1,5 +1,8 @@
 """Safari cookie jar -> Playwright cookies. Browse as yourself by default.
 
+MDB_COOKIES_FILE names a Netscape cookies.txt to use instead, on any
+system; it is the only cookie source off macOS.
+
 Port of the proven binarycookies parser from legacy mdbrowse.py: the page
 table is big-endian, cookie records inside each page are little-endian.
 """
@@ -68,21 +71,55 @@ def _parse(path: str):
     return out
 
 
+def _parse_netscape(path: str):
+    """cookies.txt: seven tab-separated fields per line, with curl's
+    "#HttpOnly_" prefix on the domain of httpOnly cookies."""
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.rstrip("\r\n")
+            httponly = line.startswith("#HttpOnly_")
+            if httponly:
+                line = line[len("#HttpOnly_"):]
+            fields = line.split("\t")
+            if line.startswith("#") or len(fields) != 7 or not fields[0]:
+                continue
+            domain, _, cpath, secure, expiry, name, value = fields
+            try:
+                expires = float(expiry or 0)
+            except ValueError:
+                continue
+            out.append({"domain": domain, "name": name, "path": cpath or "/",
+                        "value": value, "secure": secure.upper() == "TRUE",
+                        "httponly": httponly, "expires": expires})
+    return out
+
+
 def load():
-    """All non-expired Safari cookies, parsed once per process. [] if unreadable."""
+    """All non-expired cookies, parsed once per process. [] if unreadable."""
     global _cache
     if _cache is not None:
         return _cache
-    path = _path()
-    if not path:
-        _cache = []
-        return _cache
-    try:
-        cookies = _parse(path)
-    except (PermissionError, OSError):
-        print("mdb: can't read Safari cookies (grant Full Disk Access, or use "
-              "--private). Continuing without cookies.", file=sys.stderr)
-        cookies = []
+    chosen = os.environ.get("MDB_COOKIES_FILE")
+    if chosen:
+        # A named file is the whole answer: never fall back to Safari's jar.
+        try:
+            cookies = _parse_netscape(os.path.expanduser(chosen))
+        except OSError as e:
+            print(f"mdb: can't read MDB_COOKIES_FILE ({e}). Continuing "
+                  "without cookies.", file=sys.stderr)
+            cookies = []
+    else:
+        path = _path()
+        if not path:
+            _cache = []
+            return _cache
+        try:
+            cookies = _parse(path)
+        except (PermissionError, OSError):
+            print("mdb: can't read Safari cookies (grant Full Disk Access, or "
+                  "use --private). Continuing without cookies.", file=sys.stderr)
+            cookies = []
     now = time.time()
     _cache = [c for c in cookies if not c["expires"] or c["expires"] > now]
     return _cache

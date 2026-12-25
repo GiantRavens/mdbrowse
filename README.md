@@ -311,14 +311,18 @@ sudo .venv/bin/python -m playwright install-deps chromium
 
 What differs from macOS:
 
-- **Cookies.** mdb has no cookie source on Linux, so pages are fetched
-  signed out and their front matter says `mode: "anonymous"`. For X and
-  Reddit the optional authenticated backends above still work.
+- **Cookies.** There is no browser jar to read on Linux, so pages are fetched
+  signed out and their front matter says `mode: "anonymous"`. To browse signed
+  in, export a `cookies.txt` (Netscape format) from your browser and set
+  `MDB_COOKIES_FILE` to its path. Treat that file like a password. On a Mac
+  the variable replaces Safari's cookies. For X and Reddit the optional
+  authenticated backends above also work.
 - **Copy** (`y`, `Y`) needs `wl-clipboard`, `xclip` or `xsel`.
 - **Open in browser** (`O`) uses `xdg-open`, or the command named in
   `MDBROWSE_BROWSER`. It needs a desktop session.
 - **Not available:** the Safari start page, bookmarks and Reading List, and
-  speech (`--speak`, `v`).
+  speech (`--speak`, `v`). Bare `mdb` opens a short page saying how to get
+  started, and the other commands say why they cannot run.
 
 ### Privacy basics
 
@@ -378,6 +382,7 @@ folder (`~/Library/Application Support/mdbrowse/browsers` on macOS,
 `~/.local/share/mdbrowse/browsers` on Linux), where other tools' Playwright
 installs and cache cleanups cannot break it. If it goes missing, mdb
 reinstalls it once and logs that to `heal.jsonl` in the same data folder.
+Restarts of the warm browser are logged to `relaunch.jsonl` beside it.
 
 To use a different browser, set one of these (first match wins):
 

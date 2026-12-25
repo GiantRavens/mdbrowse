@@ -43,6 +43,9 @@ def _normalize_url(url: str) -> str:
 def _speak_body(body_md: str, voice, out_path=None) -> int:
     from .reader import parse_body
     from . import speech
+    if not speech.available():
+        _err(speech.UNAVAILABLE)
+        return 1
     text = speech.from_llines(parse_body(body_md)[0])
     if not text.strip():
         _err("nothing to speak")

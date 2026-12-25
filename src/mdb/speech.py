@@ -18,7 +18,10 @@ Voice: MDBROWSE_VOICE or --voice; otherwise the system default.
 
 import os
 import subprocess
+import sys
 import tempfile
+
+UNAVAILABLE = "speech needs macOS `say`; not available on this system"
 
 PAUSE_ITEM = "[[slnc 400]]"
 PAUSE_PARA = "[[slnc 300]]"
@@ -72,9 +75,15 @@ def _say_cmd(voice: str = None):
     return cmd
 
 
-def speak(text: str, voice: str = None) -> subprocess.Popen:
+def available() -> bool:
+    return sys.platform == "darwin"
+
+
+def speak(text: str, voice: str = None):
     """Start speaking in the background; returns the process (kill to stop).
-    Text goes via a temp file — pages outrun ARG_MAX."""
+    Text goes via a temp file — pages outrun ARG_MAX. None off macOS."""
+    if not available():
+        return None
     fd, path = tempfile.mkstemp(suffix=".txt", prefix="mdb_say_")
     os.write(fd, text.encode("utf-8"))
     os.close(fd)

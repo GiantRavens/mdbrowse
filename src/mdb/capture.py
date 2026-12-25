@@ -373,14 +373,19 @@ def _dns_preflight(host: str, timeout: float = 3.0) -> str:
     return result.get("v", "hang")
 
 
-def _descendant_browsers(root_pid: int) -> list:
+_ENGINE_FLAG = "--mdb-engine="
+
+
+def _descendant_browsers(root_pid: int, token: str = "") -> list:
     """PIDs of browser processes descended from root_pid (chromium via
     playwright's node driver). The watchdog's kill list: sync Playwright
     objects can't be touched from another thread, but the PROCESS can —
-    killing the browser makes a wedged page.evaluate raise immediately."""
+    killing the browser makes a wedged page.evaluate raise immediately.
+    token narrows the list to the one engine whose browser was launched
+    with that flag, and its children; sibling engines keep theirs."""
     import subprocess
     try:
-        out = subprocess.run(["ps", "-eo", "pid=,ppid=,comm="],
+        out = subprocess.run(["ps", "-ww", "-eo", "pid=,ppid=,args="],
                              capture_output=True, text=True, timeout=5).stdout
     except Exception:
         return []
@@ -391,13 +396,34 @@ def _descendant_browsers(root_pid: int) -> list:
             pid, ppid, name = parts
             children.setdefault(ppid, []).append(pid)
             comm[pid] = name
-    found, stack = [], [str(root_pid)]
+    flag = _ENGINE_FLAG + token
+    found, stack = [], [(str(root_pid), not token)]
     while stack:
-        for c in children.get(stack.pop(), []):
-            stack.append(c)
-            if "chrom" in comm.get(c, "").lower():
+        parent, ours = stack.pop()
+        for c in children.get(parent, []):
+            args = comm.get(c, "")
+            mine = ours or flag in args.split()
+            stack.append((c, mine))
+            if mine and (token or "chrom" in args.split(" -")[0].lower()):
                 found.append(int(c))
     return found
+
+
+def _log_relaunch(reason: str) -> None:
+    """One line per warm-browser relaunch in relaunch.jsonl, so how often
+    it happens can be counted. Best effort: never fails a capture."""
+    import json
+    from .paths import data_path
+    rec = {"ts": datetime.datetime.now(datetime.timezone.utc)
+                 .isoformat(timespec="seconds"),
+           "event": "relaunch", "pid": os.getpid(), "reason": reason[:300]}
+    try:
+        path = data_path("relaunch.jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError:
+        pass
 
 
 def _tcp_preflight(host: str, port: int, timeout: float = 2.0) -> bool:
@@ -709,6 +735,7 @@ class Engine:
         # must start playwright once and lend it to each engine. An engine
         # only stops what it started.
         self._shared_pw = pw
+        self._token = os.urandom(8).hex()   # names this engine's browser
         self._owns_pw = False
         self._pw = self._browser = self._context = None
         self._healed = False        # one heal attempt per process, then fail loud
@@ -896,6 +923,7 @@ class Engine:
         except Exception:
             dead = True
         if dead:
+            _log_relaunch("disconnected")
             print("mdb: warm browser is gone (disconnected); relaunching",
                   file=sys.stderr)
             self._relaunch()
@@ -904,6 +932,7 @@ class Engine:
         except Exception as e:
             if not browser_closed(e):
                 raise
+            _log_relaunch(str(e).splitlines()[0])
             print(f"mdb: warm browser is gone ({str(e).splitlines()[0]}); "
                   f"relaunching", file=sys.stderr)
             self._relaunch()
@@ -959,6 +988,7 @@ class Engine:
             "--disable-blink-features=AutomationControlled",
             "--autoplay-policy=user-gesture-required",
             "--mute-audio",
+            _ENGINE_FLAG + self._token,
         ]
         if self._resolver_rules:
             rules = ", ".join(f"MAP {h} {ip}" for h, ip
@@ -1015,7 +1045,7 @@ class Engine:
             try:
                 self._context.add_cookies(safari_cookies.for_playwright())
             except Exception as e:
-                print(f"mdb: could not seed Safari cookies: {e}", file=sys.stderr)
+                print(f"mdb: could not seed cookies: {e}", file=sys.stderr)
 
         self._context.route("**/*", self._route_request)
 
@@ -1056,7 +1086,7 @@ class Engine:
 
         def _wd_fire():
             wd_fired.set()
-            for pid in _descendant_browsers(os.getpid()):
+            for pid in _descendant_browsers(os.getpid(), self._token):
                 try:
                     os.kill(pid, 9)
                 except OSError:
@@ -1152,6 +1182,7 @@ class Engine:
             }
         except Exception:
             if wd_fired.is_set():
+                _log_relaunch(f"watchdog: {url}")
                 # The browser is dead by our own hand; reset so the next
                 # capture relaunches clean, and say what happened.
                 for attr in ("_context", "_browser"):
