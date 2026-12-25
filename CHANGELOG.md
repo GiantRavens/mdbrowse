@@ -4,6 +4,8 @@ All notable changes to mdbrowse. Newest first.
 
 ## Unreleased
 
+## 2026-12-25 — 2.2.0: Sign in on Linux with a cookies.txt file
+
 ### Sign in on Linux with a cookies.txt file
 
 Set `MDB_COOKIES_FILE` to a `cookies.txt` exported from your browser and mdb
