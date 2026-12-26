@@ -43,6 +43,10 @@ echo "release mdbrowse $version"
 # --- preflight --------------------------------------------------------------
 grep -qx "__version__ = \"$version\"" src/mdb/__init__.py ||
     stop "src/mdb/__init__.py does not say $version"
+if [ -f uv.lock ]; then
+    locked=$(awk '/^name = "mdb"$/ { getline; gsub(/^version = "|"$/, ""); print; exit }' uv.lock)
+    [ "$locked" = "$version" ] || stop "uv.lock says ${locked:-nothing}, not $version (run uv lock)"
+fi
 [ -z "$(git status --porcelain)" ] || stop "working tree not clean; commit first"
 [ "$(git branch --show-current)" = main ] || stop "releases are cut from main only"
 command -v gh >/dev/null || stop "the gh command is required"
